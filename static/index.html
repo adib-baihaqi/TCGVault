@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1420">
+<title>OPTCG Vault</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/vault"><img src="/static/icon.svg" alt=""><span>OPTCG Vault</span></a>
+  <nav class="nav" id="nav">
+    <a href="#/vault" data-r="vault"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z M4 9h16 M9 13h6"/></svg><span>Vault</span></a>
+    <a href="#/scan" data-r="scan"><svg viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9h8v6H8z"/></svg><span>Scan</span></a>
+    <a href="#/browse" data-r="browse"><svg viewBox="0 0 24 24"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20"/></svg><span>Browse</span></a>
+    <a href="#/sets" data-r="sets"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z M9 12l2 2 4-4"/></svg><span>Sets</span></a>
+    <a href="#/settings" data-r="settings"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12l2-1-2-4-2 .5-1.5-1L15 4h-4l-.5 2.5-1.5 1L7 7l-2 4 2 1v0l-2 1 2 4 2-.5 1.5 1L11 20h4l.5-2.5 1.5-1 2 .5 2-4z"/></svg><span>Settings</span></a>
+  </nav>
+</header>
+<div id="refreshbar" class="refreshbar" hidden></div>
+<main id="view" class="view"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="modal"><div id="modal-body"></div></dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

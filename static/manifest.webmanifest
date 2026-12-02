@@ -1,1 +1,1 @@
-{"name":"OPTCG Vault","short_name":"OPTCG Vault","start_url":"/#/vault","display":"standalone","background_color":"#0d1420","theme_color":"#0d1420","icons":[{"src":"/static/icon.svg","sizes":"any","type":"image/svg+xml"}]}
+{"name":"TCG Vault","short_name":"TCG Vault","start_url":"/#/vault","display":"standalone","background_color":"#0d1420","theme_color":"#0d1420","icons":[{"src":"/static/icon.svg","sizes":"any","type":"image/svg+xml"}]}

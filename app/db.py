@@ -97,9 +97,23 @@ def conn():
         c.close()
 
 
+GAMES = {"opc": "One Piece", "poc": "Pokémon"}
+
+
+def _migrate(c):
+    """Add columns introduced after the first release (SQLite can't ADD COLUMN IF NOT EXISTS)."""
+    for table in ("sets", "printings"):
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if "game" not in cols:  # everything before Pokémon support was One Piece
+            c.execute(f"ALTER TABLE {table} ADD COLUMN game TEXT NOT NULL DEFAULT 'opc'")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_print_game ON printings(game)")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_print_img ON printings(image_url)")
+
+
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
+        _migrate(c)
         first_multi = not c.execute("SELECT 1 FROM settings WHERE key='also_show'").fetchone()
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, json.dumps(v)))

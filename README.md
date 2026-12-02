@@ -1,11 +1,16 @@
-# OPTCG Vault: One Piece Card Game tracker (JP + EN)
+# TCG Vault: One Piece + Pokémon card tracker (JP + EN)
 
-Scan your One Piece cards, find out exactly which version you have, see today's
-price, and track what your whole collection is worth.
+Scan your One Piece and Pokémon cards, find out exactly which version you have, see today's
+price, and track what your whole collection is worth. Switch games with the toggle at the top.
 
+- **Games**: One Piece Card Game (all sets) and Pokémon TCG (modern era: Scarlet & Violet and
+  Mega Evolution, 2023 onward, incl. promos and starter decks). Pokémon card codes are
+  set + number as printed on the card, e.g. `MEW 007/165` or `SV2A 015/165`; Normal,
+  Reverse Holo / Mirror and Holo are separate versions with their own prices.
 - **Prices for every version**: regular, parallel (alt art), super parallel/manga,
   SP, TR, promos and reprints are each priced separately.
-  - 🇯🇵 **Japanese**: [Yuyu-tei 遊々亭](https://yuyu-tei.jp/sell/opc/) shop sell price in JPY,
+  - 🇯🇵 **Japanese**: Yuyu-tei 遊々亭 ([One Piece](https://yuyu-tei.jp/sell/opc/),
+    [Pokémon](https://yuyu-tei.jp/sell/poc/)) shop sell price in JPY,
     plus the buylist price (what the shop pays you) and stock status.
   - 🇺🇸 **English**: TCGplayer market price in USD, from the free daily mirror at
     [tcgcsv.com](https://tcgcsv.com).
@@ -68,6 +73,9 @@ app/
 static/                single-page web app (vanilla JS, no build step)
 data/                  tracker.db (your collection, keep it backed up!) + image cache
 ```
+
+The data folder can live elsewhere: set the `OPTCG_DATA` environment variable to its path
+(e.g. `setx OPTCG_DATA C:\TCGVault-data`, then restart the app).
 
 Each version in each language is a separate "printing" with its own price. Your vault
 stores which printing you own, so a JP manga Shanks and an EN regular Shanks are

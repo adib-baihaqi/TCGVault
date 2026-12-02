@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, refresh, scan
+from . import artsearch, db, refresh, scan
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -33,6 +33,8 @@ def _auto_refresh_loop():
                     refresh.run()
         except Exception as e:  # never kill the loop
             print("auto-refresh error:", e)
+        if not refresh.STATUS["running"]:
+            artsearch.start_background()  # fingerprint artwork of any new printings
         time.sleep(600)
 
 
@@ -40,6 +42,7 @@ def _auto_refresh_loop():
 async def lifespan(app):
     db.init()
     refresh.renormalize()
+    artsearch._init_table()
     threading.Thread(target=_auto_refresh_loop, daemon=True).start()
     threading.Thread(target=scan.get_ocr, daemon=True).start()  # warm OCR model
     from .rates import try_update_rates
@@ -73,21 +76,28 @@ PRINTING_FROM = """printings p LEFT JOIN sets s ON s.id=p.set_id LEFT JOIN card_
 
 
 # ------------------------------------------------------------------- status
+@app.get("/api/meta")
+def meta():
+    from .variants import CATEGORIES
+    return {"games": db.GAMES, "categories": CATEGORIES}
+
+
 @app.get("/api/stats")
 def stats():
     with db.conn() as c:
-        counts = db.rows(c.execute("SELECT lang, COUNT(*) n, MAX(updated_at) updated FROM printings GROUP BY lang"))
-        log = db.rows(c.execute("SELECT * FROM refresh_log ORDER BY id DESC LIMIT 6"))
+        counts = db.rows(c.execute("SELECT game, lang, COUNT(*) n, MAX(updated_at) updated FROM printings "
+                                   "GROUP BY game, lang ORDER BY game, lang DESC"))
+        log = db.rows(c.execute("SELECT * FROM refresh_log ORDER BY id DESC LIMIT 8"))
     return {"counts": counts, "log": log, "refresh": refresh.STATUS}
 
 
 class RefreshReq(BaseModel):
-    sources: list[str] = ["jp", "en"]
+    sources: list[str] = list(refresh.SOURCES)
 
 
 @app.post("/api/refresh")
 def start_refresh(req: RefreshReq):
-    srcs = tuple(s for s in req.sources if s in ("jp", "en")) or ("jp", "en")
+    srcs = tuple(s for s in req.sources if s in refresh.SOURCES) or refresh.SOURCES
     return {"started": refresh.start_background(srcs), "status": refresh.STATUS}
 
 
@@ -96,16 +106,29 @@ def refresh_status():
     return refresh.STATUS
 
 
+@app.get("/api/artindex/status")
+def artindex_status():
+    artsearch.ready()  # refreshes the indexed count
+    with db.conn() as c:
+        total = c.execute("SELECT COUNT(*) FROM printings").fetchone()[0]
+    return {**artsearch.STATUS, "printings": total}
+
+
 # --------------------------------------------------------- catalogue / search
 @app.get("/api/sets")
-def sets(lang: str | None = None):
+def sets(lang: str | None = None, game: str | None = None):
     q = """SELECT s.*, COUNT(p.id) AS printings,
               SUM(CASE WHEN EXISTS(SELECT 1 FROM collection c WHERE c.printing_id=p.id) THEN 1 ELSE 0 END) AS owned
            FROM sets s LEFT JOIN printings p ON p.set_id=s.id"""
-    args = []
+    where, args = [], []
     if lang:
-        q += " WHERE s.lang=?"
+        where.append("s.lang=?")
         args.append(lang.upper())
+    if game:
+        where.append("s.game=?")
+        args.append(game)
+    if where:
+        q += " WHERE " + " AND ".join(where)
     q += " GROUP BY s.id HAVING printings > 0 ORDER BY s.lang DESC, s.sort"
     with db.conn() as c:
         return db.rows(c.execute(q, args))
@@ -114,8 +137,11 @@ def sets(lang: str | None = None):
 @app.get("/api/search")
 def search(q: str = "", lang: str | None = None, set_id: str | None = None, category: str | None = None,
            rarity: str | None = None, owned: bool = False, sort: str = "price_desc", limit: int = 60,
-           offset: int = 0):
+           offset: int = 0, game: str | None = None):
     where, args = [], []
+    if game:
+        where.append("p.game=?")
+        args.append(game)
     q = q.strip()
     if q:
         like = f"%{q}%"
@@ -152,7 +178,7 @@ def search(q: str = "", lang: str | None = None, set_id: str | None = None, cate
     return {"total": total, "items": _decorate(items, settings)}
 
 
-@app.get("/api/cards/{code}")
+@app.get("/api/cards/{code:path}")  # Pokémon codes contain "/" (e.g. "SV2A 015/165")
 def card(code: str):
     settings = db.get_settings()
     with db.conn() as c:
@@ -163,8 +189,8 @@ def card(code: str):
         for it in items:
             it["history"] = db.rows(c.execute("SELECT day, price FROM price_history WHERE printing_id=? "
                                               "ORDER BY day DESC LIMIT 120", (it["id"],)))[::-1]
-    return {"code": code.upper(), "en_name": items[0]["en_name"], "jp_name": items[0]["jp_name"],
-            "printings": _decorate(items, settings)}
+    return {"code": code.upper(), "game": items[0]["game"], "en_name": items[0]["en_name"],
+            "jp_name": items[0]["jp_name"], "printings": _decorate(items, settings)}
 
 
 @app.get("/api/img/{pid}")
@@ -182,13 +208,15 @@ def image(pid: int):
 
 # ------------------------------------------------------------------ scanning
 @app.post("/api/scan")
-async def do_scan(file: UploadFile = File(...), lang: str = Form("auto"), code: str | None = Form(None)):
+async def do_scan(file: UploadFile = File(...), lang: str = Form("auto"), code: str | None = Form(None),
+                  game: str = Form("auto")):
     data = await file.read()
     if not data:
         raise HTTPException(400, "empty image")
     import anyio
+    g = game if game in db.GAMES else None
     try:
-        res = await anyio.to_thread.run_sync(scan.scan, data, lang, code or None)
+        res = await anyio.to_thread.run_sync(scan.scan, data, lang, code or None, g)
     except Exception as e:
         raise HTTPException(422, f"Could not read image: {e}")
     settings = db.get_settings()
@@ -269,20 +297,21 @@ def coll_delete(cid: int):
     return {"ok": True, "deleted": True}
 
 
-def _collection_rows():
+def _collection_rows(game: str | None = None):
     with db.conn() as c:
         return db.rows(c.execute(
             """SELECT c.id AS entry_id, c.qty, c.condition, c.purchase_price, c.purchase_currency, c.notes,
                       c.added_at, p.*, s.name AS set_name, s.code AS set_code, n.en_name, n.jp_name
                FROM collection c JOIN printings p ON p.id=c.printing_id
                LEFT JOIN sets s ON s.id=p.set_id LEFT JOIN card_names n ON n.card_code=p.card_code
-               ORDER BY c.added_at DESC"""))
+               WHERE ? IS NULL OR p.game=?
+               ORDER BY c.added_at DESC""", (game, game)))
 
 
 @app.get("/api/collection")
-def coll_list():
+def coll_list(game: str | None = None):
     settings = db.get_settings()
-    items = _decorate(_collection_rows(), settings)
+    items = _decorate(_collection_rows(game), settings)
     for it in items:
         it["value_display"] = (it["price_display"] or 0) * it["qty"]
         it["cost_display"] = (_convert(it["purchase_price"], it["purchase_currency"], settings) or 0) * it["qty"] \
@@ -291,9 +320,9 @@ def coll_list():
 
 
 @app.get("/api/collection/summary")
-def coll_summary():
+def coll_summary(game: str | None = None):
     settings = db.get_settings()
-    items = coll_list()["items"]
+    items = coll_list(game)["items"]
     total = sum(i["value_display"] for i in items)
     cost_items = [i for i in items if i["cost_display"] is not None]
     cost = sum(i["cost_display"] for i in cost_items)
@@ -314,8 +343,8 @@ def coll_summary():
                FROM (SELECT printing_id, SUM(qty) qty FROM collection GROUP BY printing_id) q
                JOIN price_history h ON h.printing_id=q.printing_id
                JOIN printings p ON p.id=q.printing_id
-               WHERE h.day >= date('now', '-180 day')
-               GROUP BY h.day, p.currency ORDER BY h.day"""))
+               WHERE h.day >= date('now', '-180 day') AND (? IS NULL OR p.game=?)
+               GROUP BY h.day, p.currency ORDER BY h.day""", (game, game)))
     days = {}
     for h in hist:
         days[h["day"]] = days.get(h["day"], 0) + (_convert(h["v"], h["currency"], settings) or 0)
@@ -361,14 +390,14 @@ def checklist(set_id: str, category: str | None = None):
 def export_csv():
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["card_code", "lang", "name", "variant", "rarity", "set", "qty", "condition", "purchase_price",
+    w.writerow(["game", "card_code", "lang", "name", "variant", "rarity", "set", "qty", "condition", "purchase_price",
                 "purchase_currency", "market_price", "market_currency", "source", "source_id", "notes"])
     for r in _collection_rows():
-        w.writerow([r["card_code"], r["lang"], r["name"], r["variant"], r["rarity"], r["set_name"], r["qty"],
+        w.writerow([r["game"], r["card_code"], r["lang"], r["name"], r["variant"], r["rarity"], r["set_name"], r["qty"],
                     r["condition"], r["purchase_price"], r["purchase_currency"], r["price"], r["currency"],
                     r["source"], r["source_id"], r["notes"]])
     return StreamingResponse(iter([out.getvalue()]), media_type="text/csv",
-                             headers={"Content-Disposition": "attachment; filename=optcg-collection.csv"})
+                             headers={"Content-Disposition": "attachment; filename=tcgvault-collection.csv"})
 
 
 @app.post("/api/import")

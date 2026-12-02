@@ -12,6 +12,16 @@ from .http import PoliteClient
 
 BASE = "https://yuyu-tei.jp"
 CODE_RE = re.compile(r"^([A-Z]{1,4}\d{0,2}-\d{3})\s+(\S+)\s+(.*)$")
+# Pokémon: "114/078 MUR メガルカリオZex", promos "001/SV-P PROMO ピカチュウ" (energies "- - ..." are skipped)
+POC_RE = re.compile(r"^(\d{1,3}/[A-Za-z0-9\-]+)\s+(\S+)\s+(.*)$")
+
+
+def poc_code(set_code: str, number: str) -> str:
+    """Card code printed on the card: 'SV2A 015/165'; promos '001/SV-P' -> 'SV-P 001'."""
+    num, tail = number.split("/", 1)
+    if tail.isdigit():
+        return f"{set_code.upper()} {num}/{tail}"
+    return f"{tail.upper()} {num}"
 
 
 @dataclass
@@ -41,8 +51,8 @@ def _yen(text: str) -> float | None:
     return float(digits) if digits else None
 
 
-def list_sets(client: PoliteClient) -> list[YytSet]:
-    html = client.get(f"{BASE}/sell/opc/s/op01").text
+def list_sets(client: PoliteClient, game: str = "opc") -> list[YytSet]:
+    html = client.get(f"{BASE}/sell/{game}/s/{'op01' if game == 'opc' else 'search'}").text
     soup = BeautifulSoup(html, "lxml")
     modal = soup.select_one("#ModalSearchVersPhone") or soup
     sets = []
@@ -60,7 +70,7 @@ def list_sets(client: PoliteClient) -> list[YytSet]:
     return sets
 
 
-def _parse_page(html: str, set_key: str) -> list[YytItem]:
+def _parse_page(html: str, set_key: str, game: str = "opc", set_code: str = "") -> list[YytItem]:
     soup = BeautifulSoup(html, "lxml")
     items = []
     for div in soup.select("div.card-product"):
@@ -69,10 +79,12 @@ def _parse_page(html: str, set_key: str) -> list[YytItem]:
         if not img or not link:
             continue
         alt = img.get("alt", "").strip()
-        m = CODE_RE.match(alt)
+        m = (CODE_RE if game == "opc" else POC_RE).match(alt)
         if not m:
-            continue  # DON!! cards, supplies etc.
+            continue  # DON!! cards, basic energies, supplies etc.
         code, rarity, name = m.groups()
+        if game == "poc":
+            code = poc_code(set_code, code)
         href = link["href"]
         cid = href.rstrip("/").split("/")[-1]
         ver = href.rstrip("/").split("/")[-2]
@@ -89,11 +101,12 @@ def _parse_page(html: str, set_key: str) -> list[YytItem]:
     return items
 
 
-def scrape_set(client: PoliteClient, s: YytSet, with_buylist: bool = True) -> YytSet:
-    s.items = _parse_page(client.get(f"{BASE}/sell/opc/s/{s.key}").text, s.key)
+def scrape_set(client: PoliteClient, s: YytSet, with_buylist: bool = True, game: str = "opc") -> YytSet:
+    s.items = _parse_page(client.get(f"{BASE}/sell/{game}/s/{s.key}").text, s.key, game, s.code)
     if with_buylist:
         try:
-            buy = {i.source_id: i.price for i in _parse_page(client.get(f"{BASE}/buy/opc/s/{s.key}").text, s.key)}
+            buy = {i.source_id: i.price for i in _parse_page(client.get(f"{BASE}/buy/{game}/s/{s.key}").text,
+                                                             s.key, game, s.code)}
             for it in s.items:
                 it.buy_price = buy.get(it.source_id)
         except Exception:
